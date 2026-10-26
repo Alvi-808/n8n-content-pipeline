@@ -51,7 +51,7 @@ flowchart LR
 
 Free and low-cost LLM tiers rate-limit hard. A single provider will return 429 during a burst, go down for maintenance, or deprecate a model out from under you. If your pipeline calls one model and that call fails, publishing stops until a human notices.
 
-The production system this demo is based on runs a six-rung cascade: Groq first, then four NVIDIA NIM models, then Gemini as a last resort on a separate billing pool. When one rung returns a quota or server error, the pipeline drops to the next rung and keeps going. That is the mechanism behind the 856 posts with zero failed publishes, including the 41 days I was away. The failover is not a nice-to-have. It is the reason a provider outage does not stop publishing.
+The production system this demo is based on runs a six-rung cascade: Groq first, then four NVIDIA NIM models, then Gemini as a last resort on a separate billing pool. When one rung returns a quota or server error, the pipeline drops to the next rung and keeps going. That is the mechanism behind the 856 posts with zero failed publishes, including the 41 days I was away while a teammate kept confirming keywords. The failover is not a nice-to-have. It is the reason a provider outage does not stop publishing.
 
 This n8n demo compresses that cascade to two rungs (Groq then Gemini) to keep the canvas readable. The pattern is identical: try a provider, detect failure, route to the next provider, converge on one output contract.
 
