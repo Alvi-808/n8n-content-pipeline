@@ -35,7 +35,7 @@
     },
     {
       "parameters": {
-        "content": "### LLM Failover (the signature pattern)\n**Generate Article - Primary (Groq)** calls `openai/gpt-oss-120b`. It is set to *Continue On Fail*, so a 401/429/5xx never halts the run.\n\n**IF Primary Failed?** inspects the response. If there is no content, it routes to the fallback.\n\n**Fallback (Gemini)** repeats the request against a different provider and quota pool.\n\nThe Python publisher cascaded further: Groq, then four NVIDIA NIM models, then Gemini. Same idea, more rungs.",
+        "content": "### LLM Failover (the signature pattern)\n**Generate Article - Primary (Groq)** calls `openai/gpt-oss-120b`. It is set to *Continue On Fail*, so a 401/429/5xx never halts the run.\n\n**IF Primary Failed?** checks the reply. An error, an empty reply, broken JSON or a blank article all go to the fallback.\n\n**Fallback (Gemini)** repeats the request against a different provider and quota pool.\n\nThe Python publisher cascaded further: Groq, then four NVIDIA NIM models, then Gemini. Same idea, more rungs.",
         "height": 470,
         "width": 690,
         "color": 3
@@ -67,7 +67,7 @@
     },
     {
       "parameters": {
-        "content": "### Publish\n**Publish to WordPress (mock)** posts to `httpbin.org` so the demo runs with zero setup and you can see the exact payload echoed back.\n\n**Publish to WordPress (real)** is the official n8n WordPress node, disabled. Add your site credential and enable it to publish for real. A sample article is sent as a draft.",
+        "content": "### Publish\n**Publish to WordPress (mock)** posts to `httpbin.org` so the demo runs with zero setup and you can see the exact payload echoed back.\n\n**Publish to WordPress (real)** is the official n8n WordPress node, disabled. Add your site credential and enable it to use it. Every article arrives as a draft, so a person reads it before it goes live.",
         "height": 470,
         "width": 280,
         "color": 5
@@ -83,7 +83,7 @@
     },
     {
       "parameters": {
-        "content": "### Run Log + Alerts\n**Run Log** writes an outcome summary per run (mirrors the production `post_log` + `agent_runs` tables): keyword, title, provider used, word count, publish status.\n\n**Failure Alert** is a disabled email stub. It is not connected to anything yet.",
+        "content": "### Run Log + Alerts\n**Run Log** writes an outcome summary per run (mirrors the production `post_log` + `agent_runs` tables): keyword, title, provider used, word count, and whether the mock endpoint took the article.\n\n**Failure Alert** is a disabled email stub. It is not connected to anything yet.",
         "height": 470,
         "width": 280,
         "color": 6
@@ -173,7 +173,7 @@
           "conditions": [
             {
               "id": "f0e488b2-8ea1-45ad-b8f4-7b58671dbc45",
-              "leftValue": "={{ !$json.choices || $json.choices.length === 0 }}",
+              "leftValue": "={{ (() => { try { const article = JSON.parse($json.choices[0].message.content).article; return typeof article !== 'string' || !article.trim(); } catch (e) { return true; } })() }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -228,7 +228,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Normalize LLM Output: unwrap whichever provider answered into one contract.\n// Groq (OpenAI-compatible) and Gemini return different shapes; downstream nodes\n// should not care which one ran. Pull the keyword from the queue node so the\n// article facts survive even when an LLM node failed and passed only an error.\nconst kw  = $('Keyword Queue').first().json;\nconst inp = $input.item.json;\n\nlet title = null, article = null, meta = null, provider = null;\n\n// Groq / OpenAI-compatible success shape\nif (inp.choices && inp.choices[0] && inp.choices[0].message) {\n  provider = \"groq:openai/gpt-oss-120b\";\n  try {\n    const p = JSON.parse(inp.choices[0].message.content);\n    title = p.title; article = p.article; meta = p.meta_description;\n  } catch (e) { /* fall through */ }\n}\n\n// Gemini success shape\nif (!article && inp.candidates && inp.candidates[0]) {\n  provider = \"gemini:gemini-3.5-flash-lite\";\n  try {\n    const t = inp.candidates[0].content.parts[0].text;\n    const p = JSON.parse(t);\n    title = p.title; article = p.article; meta = p.meta_description;\n  } catch (e) { /* fall through */ }\n}\n\n// Demo safety net: no usable article from either provider (for example, no key).\n// Emit a labeled deterministic article so the pipeline runs end to end.\nlet demoMode = false;\nif (!article) {\n  demoMode = true;\n  provider = \"demo (no usable model output)\";\n  const k = kw.keyword;\n  const T = k.charAt(0).toUpperCase() + k.slice(1);\n  title = T + \": A Practical 2026 Guide\";\n  article =\n    \"<p><strong>\" + T + \"</strong> is a topic every \" + kw.category + \" reader runs into. \" +\n    \"This sample article stands in for live model output so the pipeline runs without an API key.</p>\" +\n    \"<h2>Why \" + T + \" Matters</h2><p>Placeholder body generated deterministically from the keyword row. \" +\n    \"With a Groq or Gemini key wired in, this section carries real model output using the same JSON contract.</p>\" +\n    \"<h2>How It Works</h2><p>The queue picked \\\"\" + k + \"\\\" (difficulty \" + kw.difficulty + \", \" + kw.kd_type + \"). \" +\n    \"The failover chain tried Groq first, then Gemini. Neither returned a usable article, so this stand-in was used.</p>\" +\n    \"<h2>Conclusion</h2><p>Swap in a real key to see genuine articles flow through the same SEO, publish, and logging stages.</p>\";\n  meta = T + \": a practical 2026 guide covering \" + k + \" for \" + kw.category + \" readers.\";\n}\n\nreturn { json: {\n  keyword:          kw.keyword,\n  category:         kw.category,\n  difficulty:       kw.difficulty,\n  kd_type:          kw.kd_type,\n  provider_used:    provider,\n  demo_mode:        demoMode,\n  title:            title,\n  article:          article,\n  meta_description: meta,\n} };\n",
+        "jsCode": "// Normalize LLM Output: unwrap whichever provider answered into one contract.\n// Groq (OpenAI-compatible) and Gemini return different shapes; downstream nodes\n// should not care which one ran. Pull the keyword from the queue node so the\n// article facts survive even when an LLM node failed and passed only an error.\nconst kw  = $('Keyword Queue').first().json;\nconst inp = $input.item.json;\n\nlet title = null, article = null, meta = null, provider = null;\n\n// Models do not always keep to the shape they are asked for, so only real text counts.\nconst textOf = (v) => (typeof v === \"string\" && v.trim() ? v.trim() : null);\nconst read = (json) => {\n  const p = JSON.parse(json);\n  title = textOf(p.title); article = textOf(p.article); meta = textOf(p.meta_description);\n};\n\n// Groq / OpenAI-compatible success shape\nif (inp.choices && inp.choices[0] && inp.choices[0].message) {\n  provider = \"groq:openai/gpt-oss-120b\";\n  try {\n    read(inp.choices[0].message.content);\n  } catch (e) { /* fall through */ }\n}\n\n// Gemini success shape\nif (!article && inp.candidates && inp.candidates[0]) {\n  provider = \"gemini:gemini-3.5-flash-lite\";\n  try {\n    read(inp.candidates[0].content.parts[0].text);\n  } catch (e) { /* fall through */ }\n}\n\n// Demo safety net: no usable article from either provider (for example, no key).\n// Emit a labeled deterministic article so the pipeline runs end to end.\nlet demoMode = false;\nif (!article) {\n  demoMode = true;\n  provider = \"demo (no usable model output)\";\n  const k = kw.keyword;\n  const T = k.charAt(0).toUpperCase() + k.slice(1);\n  title = T + \": A Practical 2026 Guide\";\n  article =\n    \"<p><strong>\" + T + \"</strong> is a topic every \" + kw.category + \" reader runs into. \" +\n    \"This sample article stands in for live model output so the pipeline runs without an API key.</p>\" +\n    \"<h2>Why \" + T + \" Matters</h2><p>Placeholder body generated deterministically from the keyword row. \" +\n    \"With a Groq or Gemini key wired in, this section carries real model output using the same JSON contract.</p>\" +\n    \"<h2>How It Works</h2><p>The queue picked \\\"\" + k + \"\\\" (difficulty \" + kw.difficulty + \", \" + kw.kd_type + \"). \" +\n    \"The failover chain tried Groq first, then Gemini. Neither returned a usable article, so this stand-in was used.</p>\" +\n    \"<h2>Conclusion</h2><p>Swap in a real key to see genuine articles flow through the same SEO, publish, and logging stages.</p>\";\n  meta = T + \": a practical 2026 guide covering \" + k + \" for \" + kw.category + \" readers.\";\n}\n\nif (!title) title = kw.keyword.charAt(0).toUpperCase() + kw.keyword.slice(1);\n\nreturn { json: {\n  keyword:          kw.keyword,\n  category:         kw.category,\n  difficulty:       kw.difficulty,\n  kd_type:          kw.kd_type,\n  provider_used:    provider,\n  demo_mode:        demoMode,\n  title:            title,\n  article:          article,\n  meta_description: meta,\n} };\n",
         "mode": "runOnceForEachItem"
       },
       "id": "53b106c2-0911-4477-9a9e-85c94f0ece37",
@@ -242,7 +242,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// SEO Package: slug, meta trim to 155, focus keyword, word count, Article schema.\nconst d = $input.item.json;\n\nconst slug = (d.title || d.keyword).toLowerCase()\n  .replace(/[^a-z0-9\\s-]/g, \"\")\n  .trim().replace(/\\s+/g, \"-\").slice(0, 60).replace(/-+$/, \"\");\n\nlet meta = (d.meta_description || \"\").trim();\nif (meta.length > 155) meta = meta.slice(0, 152).replace(/\\s+\\S*$/, \"\") + \"...\";\n\n// focus keyword: drop stopwords, keep at most 4 words (mirrors _derive_focus_keyword)\nconst STOP = new Set([\"how\",\"what\",\"why\",\"when\",\"where\",\"who\",\"which\",\"is\",\"are\",\"the\",\"a\",\"an\",\"to\",\"in\",\"on\",\"of\",\"for\",\"and\",\"best\"]);\nconst focus = d.keyword.split(/\\s+/).filter(w => !STOP.has(w.toLowerCase())).slice(0, 4).join(\" \") || d.keyword;\n\nconst words = (d.article || \"\").replace(/<[^>]+>/g, \" \").split(/\\s+/).filter(Boolean).length;\n\nreturn { json: Object.assign({}, d, {\n  slug: slug,\n  meta_description: meta,\n  focus_keyword: focus,\n  word_count: words,\n  schema: {\n    \"@context\": \"https://schema.org\",\n    \"@type\": \"Article\",\n    \"headline\": d.title,\n    \"description\": meta,\n    \"keywords\": focus,\n  },\n}) };\n",
+        "jsCode": "// SEO Package: slug, meta trim to 155, focus keyword, word count, Article schema.\nconst d = $input.item.json;\n\nconst slug = (d.title || d.keyword).toLowerCase()\n  .replace(/[^a-z0-9\\s-]/g, \"\")\n  .trim().replace(/\\s+/g, \"-\").slice(0, 60).replace(/-+$/, \"\");\n\nlet meta = (d.meta_description || \"\").trim();\nif (meta.length > 155) meta = meta.slice(0, 152).replace(/\\s+\\S*$/, \"\") + \"...\";\n\n// focus keyword: drop stopwords, keep at most 4 words\nconst STOP = new Set([\"how\",\"what\",\"why\",\"when\",\"where\",\"who\",\"which\",\"is\",\"are\",\"the\",\"a\",\"an\",\"to\",\"in\",\"on\",\"of\",\"for\",\"and\",\"best\"]);\nconst focus = d.keyword.split(/\\s+/).filter(w => !STOP.has(w.toLowerCase())).slice(0, 4).join(\" \") || d.keyword;\n\nconst words = (d.article || \"\").replace(/<[^>]+>/g, \" \").split(/\\s+/).filter(Boolean).length;\n\nreturn { json: Object.assign({}, d, {\n  slug: slug,\n  meta_description: meta,\n  focus_keyword: focus,\n  word_count: words,\n  schema: {\n    \"@context\": \"https://schema.org\",\n    \"@type\": \"Article\",\n    \"headline\": d.title,\n    \"description\": meta,\n    \"keywords\": focus,\n  },\n}) };\n",
         "mode": "runOnceForEachItem"
       },
       "id": "ac12e4b6-1c22-4d04-a99f-adead12f004e",
@@ -283,7 +283,8 @@
         "title": "={{ $json.title }}",
         "additionalFields": {
           "content": "={{ $json.article }}",
-          "status": "={{ $('SEO Package').item.json.demo_mode ? 'draft' : 'publish' }}"
+          "slug": "={{ $json.slug }}",
+          "status": "draft"
         }
       },
       "id": "0faf9d4f-458d-4173-8ce3-baebab404ca4",
@@ -298,7 +299,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Run Log: one outcome summary per run (mirrors production post_log + agent_runs).\n// Pull article facts from the SEO node; the publish response replaced $json.\nconst seo = $('SEO Package').first().json;\nconst pub = $input.item.json;                 // httpbin echo, or error if unreachable\nconst published = !!(pub && pub.json);        // httpbin returns { json: <our payload> }\n\nconst summary = {\n  status:                published ? \"published\" : \"publish_failed\",\n  timestamp:             new Date().toISOString(),\n  keyword:               seo.keyword,\n  title:                 seo.title,\n  slug:                  seo.slug,\n  focus_keyword:         seo.focus_keyword,\n  word_count:            seo.word_count,\n  meta_description:      seo.meta_description,\n  provider_used:         seo.provider_used,\n  demo_mode:             seo.demo_mode,\n  mock_publish_endpoint: \"https://httpbin.org/post\",\n  mock_echo_url:         (pub && pub.url) ? pub.url : null,\n};\nconsole.log(\"[RUN LOG] \" + JSON.stringify(summary, null, 2));\nreturn { json: summary };\n",
+        "jsCode": "// Run Log: one outcome summary per run. It reports on the mock endpoint only, not on the WordPress node.\n// Pull article facts from the SEO node; the publish response replaced $json.\nconst seo = $('SEO Package').first().json;\nconst pub = $input.item.json;                 // httpbin echo, or error if unreachable\nconst published = !!(pub && pub.json);        // httpbin returns { json: <our payload> }\n\nconst summary = {\n  status:                published ? \"mock_published\" : \"mock_publish_failed\",\n  timestamp:             new Date().toISOString(),\n  keyword:               seo.keyword,\n  title:                 seo.title,\n  slug:                  seo.slug,\n  focus_keyword:         seo.focus_keyword,\n  word_count:            seo.word_count,\n  meta_description:      seo.meta_description,\n  provider_used:         seo.provider_used,\n  demo_mode:             seo.demo_mode,\n  mock_publish_endpoint: \"https://httpbin.org/post\",\n  mock_echo_url:         (pub && pub.url) ? pub.url : null,\n};\nreturn { json: summary };\n",
         "mode": "runOnceForEachItem"
       },
       "id": "cdccb225-ffb5-41b9-8058-c7b1d994aa99",

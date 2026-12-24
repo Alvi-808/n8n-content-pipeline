@@ -19,6 +19,7 @@ const SECRET_PATTERNS = [
   ['Google API key', /AIza[A-Za-z0-9_-]{30,}/],
   ['sk- style API key', /\bsk-[A-Za-z0-9_-]{20,}/],
   ['literal bearer token', /Bearer\s+[A-Za-z0-9._-]{16,}/],
+  ['NVIDIA API key', /nvapi-[A-Za-z0-9_-]{20,}/],
   ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ['password in a URL', /:\/\/[^/\s"']+:[^/\s"'@]+@/],
 ];
@@ -84,7 +85,7 @@ function check(text) {
     ((((connections[name] || {}).main || [])[output]) || []).map((link) => link.node);
   const need = (from, output, to) => {
     if (!targets(from, output).includes(to)) {
-      errors.push('failover path broken: "' + from + '" output ' + output +
+      errors.push('path broken: "' + from + '" output ' + output +
                   ' must connect to "' + to + '"');
     }
   };
@@ -96,10 +97,31 @@ function check(text) {
   need(GATE, 0, FALLBACK); // true: the primary failed
   need(GATE, 1, JOIN);     // false: the primary answered
   need(FALLBACK, 0, JOIN);
+  need('Schedule Trigger', 0, 'Keyword Queue');
+  need('Keyword Queue', 0, PRIMARY);
+  need(JOIN, 0, 'SEO Package');
+  need('SEO Package', 0, 'Publish to WordPress (mock)');
+  need('Publish to WordPress (mock)', 0, 'Run Log');
   for (const name of [PRIMARY, FALLBACK]) {
     const node = byName.get(name);
     if (node && node.onError !== 'continueRegularOutput') {
       errors.push('"' + name + '" must continue on error, or one failure stops the run');
+    }
+  }
+
+  // nothing goes live by itself
+  if (workflow.active) errors.push('the workflow must not be active');
+  for (const node of nodes.filter((n) => n.type === 'n8n-nodes-base.wordpress')) {
+    if (!node.disabled) errors.push('"' + node.name + '" must be disabled');
+    if (((node.parameters || {}).additionalFields || {}).status !== 'draft') errors.push('"' + node.name + '" must create drafts');
+  }
+
+  // the scripts inside the Code nodes can be read by JavaScript
+  for (const node of nodes.filter((n) => n.type === 'n8n-nodes-base.code')) {
+    try {
+      new Function('return async () => {' + node.parameters.jsCode + '\n}');
+    } catch (err) {
+      errors.push('syntax error in "' + node.name + '": ' + err.message);
     }
   }
   return errors;
@@ -115,4 +137,4 @@ try {
 const errors = check(text);
 for (const error of errors) console.error('FAIL ' + error);
 if (errors.length) process.exit(1);
-console.log('OK ' + path.basename(file) + ': JSON, connections, no secrets, failover path');
+console.log('OK ' + path.basename(file) + ': JSON, connections, Code nodes, no known key formats, drafts only');

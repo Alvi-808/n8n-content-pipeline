@@ -1,6 +1,6 @@
 # n8n content pipeline with LLM failover
 
-An importable n8n workflow that drafts an article with one language model, switches to a second provider when the first gives no answer, and posts the result to a test endpoint.
+An importable n8n workflow that drafts an article with one language model, switches to a second provider when the first gives no usable answer, and posts the result to a test endpoint.
 
 ```mermaid
 flowchart LR
@@ -18,13 +18,13 @@ flowchart LR
 
 ## Run it
 
-Start n8n (`npx n8n`, Node.js 24 or newer), choose **Import from File**, pick `workflow.json` and execute it. No API keys are needed: both model calls fail, and a labelled sample article takes their place. See [SETUP.md](SETUP.md).
+Start n8n (`npx n8n`, Node.js 24 or newer), choose **From file**, pick `workflow.json` and execute it. No API keys are needed: without them no model is called, and a labelled sample article takes its place. See [SETUP.md](SETUP.md).
 
 The **Run Log** node should then report this (shortened):
 
 ```json
 {
-  "status": "published",
+  "status": "mock_published",
   "keyword": "how large language models generate text",
   "focus_keyword": "large language models generate",
   "word_count": 121,
@@ -37,18 +37,17 @@ The **Run Log** node should then report this (shortened):
 
 - **Keyword Queue** holds three sample rows.
 - The primary call uses Groq `openai/gpt-oss-120b` and continues on error.
-- **IF Primary Failed?** sends a reply with no `choices` to Gemini `gemini-3.5-flash-lite`.
+- **IF Primary Failed?** goes to Gemini `gemini-3.5-flash-lite` after an error, an empty reply, broken JSON or a blank article.
 - **SEO Package** builds a slug, meta description, focus keyword, word count and Article schema.
-- The mock node posts to `httpbin.org`, which echoes the request. The WordPress node is off until you add a credential.
+- The mock node posts to `httpbin.org`, which echoes the request. The WordPress node is off. When you enable it, every article arrives as a draft.
 
 ## Limits
 
 - It has not been run with real Groq, Gemini or WordPress keys. The tests use stand-ins, and the WordPress node stays off.
 - Nothing marks a keyword as used, so every run picks the same one.
-- A primary reply that is not valid JSON does not reach Gemini; you get the sample article.
-- With WordPress enabled, sample articles are created as drafts and real ones are published without review.
-- Article schema is built but not sent. **Failure Alert** is not connected.
-- The run log goes to the node output and console only.
+- It checks that there is an article, not whether the article is good. Read the drafts.
+- The WordPress node sends the title, text and slug. The meta description, focus keyword and Article schema are built but not sent.
+- **Run Log** reports on the test endpoint only, not on WordPress. **Failure Alert** is not connected.
 
 ## Background
 
@@ -61,8 +60,8 @@ node scripts/check-workflow.js
 node scripts/run-in-n8n.js
 ```
 
-The first checks the JSON, the connections, the failover path, and that no keys or credentials are stored.
+The first checks the JSON, the connections and the Code nodes, looks for stored keys and credentials, and makes sure that nothing can publish by itself.
 
-The second needs n8n installed (`npm install --global n8n`). It runs the workflow in it, with a small local server standing in for Groq, Gemini and httpbin, and checks three cases: no keys, the primary answers, and the primary is down so Gemini answers. GitHub runs both after every push.
+The second needs n8n installed (`npm install --global n8n`). It runs the workflow there, started by hand instead of by the schedule, with a small local server standing in for Groq, Gemini and httpbin. It checks seven cases: a fresh n8n without keys, both keys refused, the primary answering, and four kinds of bad reply. GitHub runs both after every push.
 
 MIT licence, see [LICENSE](LICENSE).

@@ -18,13 +18,22 @@ const article = (from) => JSON.stringify({
   article: '<h2>One</h2><p>Four words are here.</p>',
   meta_description: 'A short description.',
 });
-const groqAnswer = [200, { choices: [{ message: { content: article('Groq') } }] }];
+const groq = (content) => [200, { choices: [{ message: { content } }] }];
+const groqAnswer = groq(article('Groq'));
 const geminiAnswer = [200, { candidates: [{ content: { parts: [{ text: article('Gemini') }] } }] }];
 
+const SAMPLE = { provider: /^demo/, title: /Practical 2026 Guide/, words: 121 };
+const GEMINI = { gemini: geminiAnswer, provider: /^gemini:/, title: /by Gemini/, words: 5, calls: 'groq gemini publish' };
+
 const SCENARIOS = [
-  { name: 'no keys: both refuse, sample article', groq: [401, {}], gemini: [403, {}], provider: /^demo/, title: /Practical 2026 Guide/, words: 121, calls: 'groq gemini publish' },
+  // n8n blocks $env unless told otherwise, so nothing is sent to a provider at all
+  Object.assign({ name: 'fresh n8n without keys: sample article', keys: false, calls: 'publish' }, SAMPLE),
+  { name: 'both providers refuse the key: sample article', groq: [401, {}], gemini: [403, {}], provider: /^demo/, title: /Practical 2026 Guide/, words: 121, calls: 'groq gemini publish' },
   { name: 'the primary answers', groq: groqAnswer, gemini: geminiAnswer, provider: /^groq:/, title: /by Groq/, words: 5, calls: 'groq publish' },
-  { name: 'the primary is down: Gemini answers', groq: [503, {}], gemini: geminiAnswer, provider: /^gemini:/, title: /by Gemini/, words: 5, calls: 'groq gemini publish' },
+  Object.assign({ name: 'the primary is down: Gemini answers', groq: [503, {}] }, GEMINI),
+  Object.assign({ name: 'the primary sends broken JSON: Gemini answers', groq: groq('Sure! Here is') }, GEMINI),
+  Object.assign({ name: 'the primary sends a blank article: Gemini answers', groq: groq('{"title":"x","article":" "}') }, GEMINI),
+  Object.assign({ name: 'both send the wrong shape: sample article', groq: groq('{"article":["x"]}'), gemini: [200, { candidates: [{ content: { parts: [{ text: '{"article":{}}' }] } }] }], calls: 'groq gemini publish' }, SAMPLE),
 ];
 
 function run(args, env) {
@@ -48,6 +57,9 @@ async function main() {
   const env = Object.assign({}, process.env, {
     N8N_USER_FOLDER: home,
     N8N_DIAGNOSTICS_ENABLED: 'false',
+  });
+  for (const name of ['N8N_BLOCK_ENV_ACCESS_IN_NODE', 'GROQ_API_KEY', 'GEMINI_API_KEY']) delete env[name];
+  const envWithKeys = Object.assign({}, env, {
     N8N_BLOCK_ENV_ACCESS_IN_NODE: 'false',
     GROQ_API_KEY: 'groq-test',
     GEMINI_API_KEY: 'gemini-test',
@@ -84,15 +96,17 @@ async function main() {
 
     for (scenario of SCENARIOS) {
       calls = [];
-      const output = await run(['execute', '--id=failovertest', '--rawOutput'], env);
+      const output = await run(['execute', '--id=failovertest', '--rawOutput'], scenario.keys === false ? env : envWithKeys);
       assert.strictEqual(calls.map((c) => c.name).join(' '), scenario.calls, scenario.name);
-      assert.strictEqual(calls[0].headers.authorization, 'Bearer groq-test');
-      if (calls[1].name === 'gemini') assert.strictEqual(calls[1].headers['x-goog-api-key'], 'gemini-test');
+      for (const call of calls) {
+        if (call.name === 'groq') assert.strictEqual(call.headers.authorization, 'Bearer groq-test');
+        if (call.name === 'gemini') assert.strictEqual(call.headers['x-goog-api-key'], 'gemini-test');
+      }
       const published = calls[calls.length - 1].body;
       assert.match(published.meta.provider_used, scenario.provider, scenario.name);
       assert.match(published.title, scenario.title, scenario.name);
       assert.strictEqual(published.meta.word_count, scenario.words, scenario.name);
-      assert.match(output, /"status":\s*"published"/, 'the Run Log node did not report "published"');
+      assert.match(output, /"status":\s*"mock_published"/, 'the Run Log node did not report "mock_published"');
       console.log('OK ' + scenario.name + ' (' + published.meta.provider_used + ')');
     }
   } finally {
