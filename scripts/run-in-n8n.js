@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// Runs workflow.json in a real n8n, with a local server standing in for Groq, Gemini and httpbin.
+// Usage: node scripts/run-in-n8n.js   (needs the "n8n" command)
+//
+// Only two things change in the copy that runs: the three outside addresses point to the
+// local server, and the schedule becomes a manual trigger, because "n8n execute" needs one.
+'use strict';
+
+const assert = require('assert');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+
+const article = (from) => JSON.stringify({
+  title: 'Written by ' + from,
+  article: '<h2>One</h2><p>Four words are here.</p>',
+  meta_description: 'A short description.',
+});
+const groqAnswer = [200, { choices: [{ message: { content: article('Groq') } }] }];
+const geminiAnswer = [200, { candidates: [{ content: { parts: [{ text: article('Gemini') }] } }] }];
+
+const SCENARIOS = [
+  { name: 'no keys: both refuse, sample article', groq: [401, {}], gemini: [403, {}], provider: /^demo/, title: /Practical 2026 Guide/, calls: 'groq gemini publish' },
+  { name: 'the primary answers', groq: groqAnswer, gemini: geminiAnswer, provider: /^groq:/, title: /by Groq/, calls: 'groq publish' },
+  { name: 'the primary is down: Gemini answers', groq: [503, {}], gemini: geminiAnswer, provider: /^gemini:/, title: /by Gemini/, calls: 'groq gemini publish' },
+];
+
+function run(args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('n8n', args, { env, shell: process.platform === 'win32' });
+    let output = '';
+    child.stdout.on('data', (d) => { output += d; });
+    child.stderr.on('data', (d) => { output += d; });
+    const timer = setTimeout(() => child.kill(), 180000);
+    child.on('error', reject);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(output);
+      else reject(new Error('n8n ' + args[0] + ' ended with code ' + code + '\n' + output.slice(-3000)));
+    });
+  });
+}
+
+async function main() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'n8n-test-'));
+  const env = Object.assign({}, process.env, {
+    N8N_USER_FOLDER: home,
+    N8N_DIAGNOSTICS_ENABLED: 'false',
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: 'false',
+    GROQ_API_KEY: 'groq-test',
+    GEMINI_API_KEY: 'gemini-test',
+  });
+
+  let scenario;
+  let calls;
+  const server = http.createServer((req, res) => {
+    let text = '';
+    req.on('data', (d) => { text += d; });
+    req.on('end', () => {
+      const name = req.url.slice(1);
+      const body = JSON.parse(text); // the workflow must send valid JSON
+      calls.push({ name, body, headers: req.headers });
+      const [status, answer] = name === 'publish' ? [200, { json: body, url: req.url }] : scenario[name];
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(answer));
+    });
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  const base = 'http://127.0.0.1:' + server.address().port + '/';
+
+  try {
+    const workflow = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'workflow.json'), 'utf8'));
+    workflow.id = 'failovertest';
+    const node = (name) => workflow.nodes.find((n) => n.name === name);
+    Object.assign(node('Schedule Trigger'), { type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, parameters: {} });
+    node('Generate Article - Primary (Groq)').parameters.url = base + 'groq';
+    node('Fallback - Gemini').parameters.url = base + 'gemini';
+    node('Publish to WordPress (mock)').parameters.url = base + 'publish';
+    const file = path.join(home, 'workflow.json');
+    fs.writeFileSync(file, JSON.stringify(workflow));
+    await run(['import:workflow', '--input=' + file], env);
+
+    for (scenario of SCENARIOS) {
+      calls = [];
+      const output = await run(['execute', '--id=failovertest', '--rawOutput'], env);
+      assert.strictEqual(calls.map((c) => c.name).join(' '), scenario.calls, scenario.name);
+      assert.strictEqual(calls[0].headers.authorization, 'Bearer groq-test');
+      if (calls[1].name === 'gemini') assert.strictEqual(calls[1].headers['x-goog-api-key'], 'gemini-test');
+      const published = calls[calls.length - 1].body;
+      assert.match(published.meta.provider_used, scenario.provider, scenario.name);
+      assert.match(published.title, scenario.title, scenario.name);
+      assert.match(output, /"status":\s*"published"/, 'the Run Log node did not report "published"');
+      console.log('OK ' + scenario.name + ' (' + published.meta.provider_used + ')');
+    }
+  } finally {
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => { console.error('FAIL ' + err.message); process.exit(1); });
