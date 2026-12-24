@@ -22,9 +22,9 @@ const groqAnswer = [200, { choices: [{ message: { content: article('Groq') } }] 
 const geminiAnswer = [200, { candidates: [{ content: { parts: [{ text: article('Gemini') }] } }] }];
 
 const SCENARIOS = [
-  { name: 'no keys: both refuse, sample article', groq: [401, {}], gemini: [403, {}], provider: /^demo/, title: /Practical 2026 Guide/, calls: 'groq gemini publish' },
-  { name: 'the primary answers', groq: groqAnswer, gemini: geminiAnswer, provider: /^groq:/, title: /by Groq/, calls: 'groq publish' },
-  { name: 'the primary is down: Gemini answers', groq: [503, {}], gemini: geminiAnswer, provider: /^gemini:/, title: /by Gemini/, calls: 'groq gemini publish' },
+  { name: 'no keys: both refuse, sample article', groq: [401, {}], gemini: [403, {}], provider: /^demo/, title: /Practical 2026 Guide/, words: 121, calls: 'groq gemini publish' },
+  { name: 'the primary answers', groq: groqAnswer, gemini: geminiAnswer, provider: /^groq:/, title: /by Groq/, words: 5, calls: 'groq publish' },
+  { name: 'the primary is down: Gemini answers', groq: [503, {}], gemini: geminiAnswer, provider: /^gemini:/, title: /by Gemini/, words: 5, calls: 'groq gemini publish' },
 ];
 
 function run(args, env) {
@@ -91,6 +91,7 @@ async function main() {
       const published = calls[calls.length - 1].body;
       assert.match(published.meta.provider_used, scenario.provider, scenario.name);
       assert.match(published.title, scenario.title, scenario.name);
+      assert.strictEqual(published.meta.word_count, scenario.words, scenario.name);
       assert.match(output, /"status":\s*"published"/, 'the Run Log node did not report "published"');
       console.log('OK ' + scenario.name + ' (' + published.meta.provider_used + ')');
     }

@@ -33,8 +33,6 @@ The **Run Log** node should then report this (shortened):
 }
 ```
 
-This output comes from running the workflow's own scripts in Node, outside n8n.
-
 ## How it works
 
 - **Keyword Queue** holds three sample rows.
@@ -45,7 +43,7 @@ This output comes from running the workflow's own scripts in Node, outside n8n.
 
 ## Limits
 
-- It has not been run with real Groq, Gemini or WordPress keys.
+- It has not been run with real Groq, Gemini or WordPress keys. The tests use stand-ins, and the WordPress node stays off.
 - Nothing marks a keyword as used, so every run picks the same one.
 - A primary reply that is not valid JSON does not reach Gemini; you get the sample article.
 - With WordPress enabled, sample articles are created as drafts and real ones are published without review.
@@ -56,12 +54,15 @@ This output comes from running the workflow's own scripts in Node, outside n8n.
 
 This rebuilds one pattern from a Python WordPress publisher I ran, which fell back from Groq to four NVIDIA NIM models and then Gemini. It published 856 posts with no failed publishes, 241 of them during a 41-day run while I was away and a teammate kept confirming keywords. Its last post was in July 2026.
 
-## Check the file
+## Tests
 
 ```
 node scripts/check-workflow.js
+node scripts/run-in-n8n.js
 ```
 
-It checks the JSON, the connections, the failover path, and that no keys or credentials are stored.
+The first checks the JSON, the connections, the failover path, and that no keys or credentials are stored.
+
+The second needs n8n installed (`npm install --global n8n`). It runs the workflow in it, with a small local server standing in for Groq, Gemini and httpbin, and checks three cases: no keys, the primary answers, and the primary is down so Gemini answers. GitHub runs both after every push.
 
 MIT licence, see [LICENSE](LICENSE).
